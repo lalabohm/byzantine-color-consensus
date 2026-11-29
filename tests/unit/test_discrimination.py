@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from byzantine_color_consensus.agents.judge import FakeJudge, JudgeRequest, psychometric_p
+from byzantine_color_consensus.consensus.reputation import ReputationTracker
 from byzantine_color_consensus.consensus.voting import simple_majority
 from byzantine_color_consensus.experiments.discrimination import (
     accuracy_by_level,
@@ -80,3 +81,28 @@ def test_same_seed_reproduces_the_experiment():
     first = run(build_judges(3, 1, Strategy.RANDOM, seed=4), LEVELS, 30, seed=9)
     second = run(build_judges(3, 1, Strategy.RANDOM, seed=4), LEVELS, 30, seed=9)
     assert [t.result.decision for t in first] == [t.result.decision for t in second]
+
+
+def test_reputation_tracker_plugs_in_as_aggregator():
+    judges = build_judges(3, 1, Strategy.ALWAYS_WRONG)
+    tracker = ReputationTracker([j.agent_id for j in judges])
+    run(judges, LEVELS[:3], 20, aggregate=tracker)
+    assert tracker.quarantined == {"AG3"}
+    assert tracker.weights["AG1"] == 1.0
+
+
+def test_reputation_turns_wrong_decisions_into_no_quorum():
+    # With majority, a split between the two honest judges lets the Byzantine decide.
+    # With reputation, the quarantined Byzantine no longer counts: the split is a tie.
+    hard = [LEVELS[7]]  # ΔE00 ~ 2
+
+    def wrong_agreed(aggregate):
+        judges = build_judges(3, 1, Strategy.ALWAYS_WRONG)
+        warmup = LEVELS[:3] if aggregate is not simple_majority else []
+        results = run(judges, warmup + hard, 400, aggregate=aggregate, seed=3)
+        on_hard = [t for t in results if t.level == len(warmup) + 1]
+        return sum(t.result.status == "agreed" and not t.correct for t in on_hard) / len(on_hard)
+
+    tracker = ReputationTracker(["AG1", "AG2", "AG3"])
+    assert wrong_agreed(simple_majority) > 0.2
+    assert wrong_agreed(tracker) < 0.1
