@@ -12,6 +12,7 @@ dependencies = [
     "colour-science>=0.4.6,<0.5",
     "fastmcp>=4.2,<5",
     "pyyaml>=6.0,<7",
+    "pillow>=11,<13",
 ]
 
 [project.scripts]
