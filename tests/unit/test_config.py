@@ -38,6 +38,11 @@ def test_urls_are_rejected_for_local_runs():
         ExperimentConfig(urls=["http://127.0.0.1:8001/mcp"])
 
 
+def test_consensus_url_needs_the_mcp_transport():
+    with pytest.raises(ValidationError):
+        ExperimentConfig(consensus_url="http://127.0.0.1:8010/mcp")
+
+
 def test_unknown_fields_are_rejected():
     # A typo such as "trial_per_level" must not be silently ignored.
     with pytest.raises(ValidationError):
@@ -52,7 +57,12 @@ def test_experiment_name_is_safe_for_folder_names(name):
 
 @pytest.mark.parametrize(
     "file",
-    ["configs/e1_majority.yaml", "configs/e1_reputation.yaml", "configs/e1_distributed.yaml"],
+    [
+        "configs/e1_majority.yaml",
+        "configs/e1_reputation.yaml",
+        "configs/e1_distributed.yaml",
+        "configs/e1_full_distributed.yaml",
+    ],
 )
 def test_shipped_configs_are_valid(file):
     assert load_config(file).experiment.startswith("e1_")

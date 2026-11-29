@@ -40,14 +40,15 @@ class ExperimentConfig(BaseModel):
     min_weight: float = Field(default=0.05, ge=0, lt=1)
     transport: Literal["local", "mcp"] = "local"
     urls: list[str] = Field(default_factory=list)
+    consensus_url: str | None = None
     timeout_s: float = Field(default=2.0, gt=0)
 
     @model_validator(mode="after")
     def _check_transport(self) -> ExperimentConfig:
         if self.transport == "mcp" and len(self.urls) != self.judges.n:
             raise ValueError("with transport 'mcp', give exactly one URL per judge")
-        if self.transport == "local" and self.urls:
-            raise ValueError("urls are only used with transport 'mcp'")
+        if self.transport == "local" and (self.urls or self.consensus_url):
+            raise ValueError("urls and consensus_url are only used with transport 'mcp'")
         return self
 
     @property

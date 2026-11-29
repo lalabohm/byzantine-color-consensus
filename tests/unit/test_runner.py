@@ -6,7 +6,16 @@ import yaml
 
 from byzantine_color_consensus.cli import main
 from byzantine_color_consensus.core.config import ExperimentConfig, load_config
-from byzantine_color_consensus.experiments.runner import run_from_config, save_run
+from byzantine_color_consensus.experiments.runner import (
+    run_distributed,
+    run_from_config,
+    save_run,
+)
+from byzantine_color_consensus.servers.consensus_server import (
+    build_aggregator,
+    create_consensus_server,
+)
+from byzantine_color_consensus.servers.judge_server import build_judge, create_judge_server
 
 SMALL = {
     "experiment": "e1_test",
@@ -83,3 +92,32 @@ def test_cli_run_and_report(tmp_path, capsys):
     run_dir = next((tmp_path / "results").iterdir())
     main(["report", str(run_dir)])
     assert "nível" in capsys.readouterr().out
+
+
+def judge_servers(seed, *strategies):
+    """In-memory judges seeded like build_judges(seed=...), so both runs can match."""
+    return [
+        (f"AG{i + 1}", create_judge_server(build_judge(f"AG{i + 1}", 2.0, seed + i, strategy)))
+        for i, strategy in enumerate(strategies)
+    ]
+
+
+def test_full_distributed_run_matches_the_local_run():
+    config = ExperimentConfig(**SMALL)
+    local, _ = asyncio.run(run_from_config(config))
+
+    consensus = create_consensus_server(build_aggregator("majority", [], 0.6, 0.05))
+    judges = judge_servers(config.seed, "honest", "honest", "always_wrong")
+    remote, _ = asyncio.run(run_distributed(config, judges, consensus))
+
+    assert [t.result.decision for t in remote] == [t.result.decision for t in local]
+
+
+def test_remote_reputation_quarantines_the_byzantine():
+    config = ExperimentConfig(**SMALL)
+    tracker = build_aggregator("reputation", ["AG1", "AG2", "AG3"], 0.6, 0.05)
+    judges = judge_servers(config.seed, "honest", "honest", "always_wrong")
+    results, _ = asyncio.run(run_distributed(config, judges, create_consensus_server(tracker)))
+
+    assert tracker.quarantined == {"AG3"}
+    assert results[-1].result.method.startswith("reputation_weighted")

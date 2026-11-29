@@ -1,0 +1,17 @@
+# Arquitetura completa: três juízes e o consenso, cada um em um processo.
+# Suba antes os três juízes (portas 8001 a 8003, o AG3 com --strategy always_wrong)
+# e o servidor de consenso (porta 8010). A regra de agregação é definida no
+# servidor de consenso, não aqui.
+experiment: e1_full_distributed
+seed: 0
+trials_per_level: 100
+judges:
+  n: 3
+  n_byzantine: 1
+transport: mcp
+urls:
+  - http://127.0.0.1:8001/mcp
+  - http://127.0.0.1:8002/mcp
+  - http://127.0.0.1:8003/mcp
+consensus_url: http://127.0.0.1:8010/mcp
+timeout_s: 2.0

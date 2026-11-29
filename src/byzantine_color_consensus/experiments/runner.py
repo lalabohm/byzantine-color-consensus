@@ -11,11 +11,15 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections.abc import Sequence
+from contextlib import AsyncExitStack
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
+from fastmcp import Client
 
 from byzantine_color_consensus.consensus.reputation import ReputationTracker
 from byzantine_color_consensus.consensus.voting import simple_majority
@@ -28,6 +32,7 @@ from byzantine_color_consensus.experiments.discrimination import (
     run_experiment,
 )
 from byzantine_color_consensus.orchestrator.client_pool import judge_pool
+from byzantine_color_consensus.orchestrator.consensus_client import RemoteConsensus
 from byzantine_color_consensus.tasks.colors.levels import default_levels
 
 
@@ -40,29 +45,56 @@ def make_aggregator(config: ExperimentConfig) -> Aggregator:
 
 async def run_from_config(config: ExperimentConfig) -> tuple[list[TrialResult], float]:
     """Run the experiment; return the trials and the elapsed time in seconds."""
-    levels = default_levels()
-    aggregate = make_aggregator(config)
-    start = time.perf_counter()
-
     if config.transport == "mcp":
         targets = [(f"AG{i + 1}", url) for i, url in enumerate(config.urls)]
-        async with judge_pool(targets, timeout=config.timeout_s) as judges:
-            results = await run_experiment(
-                judges, levels, config.trials_per_level, aggregate=aggregate, seed=config.seed
-            )
-    else:
-        judges = build_judges(
-            config.judges.n,
-            config.judges.n_byzantine,
-            config.judges.strategy,
-            jnd=config.judges.jnd,
+        return await run_distributed(config, targets, config.consensus_url)
+
+    judges = build_judges(
+        config.judges.n,
+        config.judges.n_byzantine,
+        config.judges.strategy,
+        jnd=config.judges.jnd,
+        seed=config.seed,
+    )
+    start = time.perf_counter()
+    results = await run_experiment(
+        judges,
+        default_levels(),
+        config.trials_per_level,
+        aggregate=make_aggregator(config),
+        seed=config.seed,
+    )
+    return results, time.perf_counter() - start
+
+
+async def run_distributed(
+    config: ExperimentConfig,
+    judge_targets: Sequence[tuple[str, Any]],
+    consensus_target: Any | None = None,
+) -> tuple[list[TrialResult], float]:
+    """Judges over MCP; consensus over MCP too when a consensus target is given.
+
+    Targets are URLs, or FastMCP server objects in tests.
+    """
+    async with AsyncExitStack() as stack:
+        judges = await stack.enter_async_context(
+            judge_pool(judge_targets, timeout=config.timeout_s)
+        )
+        if consensus_target is None:
+            aggregate = make_aggregator(config)
+        else:
+            client = await stack.enter_async_context(Client(consensus_target))
+            aggregate = RemoteConsensus(client, timeout=config.timeout_s)
+
+        start = time.perf_counter()
+        results = await run_experiment(
+            judges,
+            default_levels(),
+            config.trials_per_level,
+            aggregate=aggregate,
             seed=config.seed,
         )
-        results = await run_experiment(
-            judges, levels, config.trials_per_level, aggregate=aggregate, seed=config.seed
-        )
-
-    return results, time.perf_counter() - start
+        return results, time.perf_counter() - start
 
 
 def trial_to_record(trial: TrialResult) -> dict:
