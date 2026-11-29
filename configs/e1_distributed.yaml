@@ -1,0 +1,16 @@
+# E1 com os juízes em processos separados (suba os três servidores antes).
+# As estratégias são definidas em cada servidor; n_byzantine aqui só identifica
+# quem é bizantino na tabela: os últimos n_byzantine juízes.
+experiment: e1_distributed
+seed: 0
+trials_per_level: 100
+judges:
+  n: 3
+  n_byzantine: 1
+aggregation: majority
+transport: mcp
+urls:
+  - http://127.0.0.1:8001/mcp
+  - http://127.0.0.1:8002/mcp
+  - http://127.0.0.1:8003/mcp
+timeout_s: 2.0

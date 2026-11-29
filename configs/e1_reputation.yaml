@@ -1,0 +1,13 @@
+# Mesmo cenário do e1_majority, agora com reputação e quarentena.
+experiment: e1_reputation
+seed: 0
+trials_per_level: 300
+judges:
+  n: 3
+  n_byzantine: 1
+  strategy: always_wrong
+  jnd: 2.0
+aggregation: reputation
+beta: 0.6
+min_weight: 0.05
+transport: local

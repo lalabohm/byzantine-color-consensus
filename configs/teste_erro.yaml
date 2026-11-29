@@ -1,0 +1,8 @@
+# Arquivo com erros de propósito, para ver a validação funcionando.
+experiment: e1_teste_erro
+trial_per_level: 50
+judges:
+  n: 3
+  n_byzantine: 5
+  strategy: sabotagem
+aggregation: maioria

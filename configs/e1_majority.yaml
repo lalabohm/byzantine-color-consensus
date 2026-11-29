@@ -1,0 +1,11 @@
+# E1 simulado: 3 juízes, 1 bizantino que sempre erra, maioria simples.
+experiment: e1_majority
+seed: 0
+trials_per_level: 300
+judges:
+  n: 3
+  n_byzantine: 1
+  strategy: always_wrong
+  jnd: 2.0
+aggregation: majority
+transport: local
