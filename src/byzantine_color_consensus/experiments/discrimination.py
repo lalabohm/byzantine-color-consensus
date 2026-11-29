@@ -10,8 +10,9 @@ Run it with:  uv run python -m byzantine_color_consensus.experiments.discriminat
 from __future__ import annotations
 
 import asyncio
+import inspect
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from byzantine_color_consensus.agents.judge import FakeJudge, Judge, JudgeRequest
@@ -21,7 +22,7 @@ from byzantine_color_consensus.faults.byzantine import ByzantineJudge, Strategy
 from byzantine_color_consensus.tasks.colors.levels import default_levels
 from byzantine_color_consensus.tasks.colors.stimuli import ColorPair
 
-Aggregator = Callable[[Sequence[Vote]], ConsensusResult]
+Aggregator = Callable[[Sequence[Vote]], ConsensusResult | Awaitable[ConsensusResult]]
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,11 @@ async def run_round(
             status="no_quorum", decision=None, n=len(judges), method="no_votes"
         )
         return (), no_votes
-    return tuple(votes), aggregate(votes)
+
+    result = aggregate(votes)
+    if inspect.isawaitable(result):  # a remote aggregator answers over the network
+        result = await result
+    return tuple(votes), result
 
 
 async def run_experiment(
