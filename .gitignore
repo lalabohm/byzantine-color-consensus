@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Ambiente
+.venv/
+.env
+
+# Resultados e estímulos gerados
+results/*
+!results/.gitkeep
+data/stimuli/*.png
+
+# Editores e sistema
+.vscode/
+.idea/
+.DS_Store
+.ipynb_checkpoints/
