@@ -2,9 +2,7 @@
 
 > Consenso multiagente tolerante a falhas bizantinas sobre cores, das fáceis às imperceptíveis (ΔE00), construído sobre MCP.
 
-Projeto final da disciplina **[Computação Paralela e Distribuída](https://ambientevirtual.idp.edu.br/courses/9101)**, do 8º semestre de Ciência da Computação do IDP.
-
-**Status:** em desenvolvimento.
+Projeto final da disciplina **Computação Paralela e Distribuída**, do 8º semestre de Ciência da Computação do IDP.
 
 ---
 
