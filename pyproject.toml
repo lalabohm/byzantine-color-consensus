@@ -10,11 +10,12 @@ dependencies = [
     "numpy>=2.0,<3",
     "scipy>=1.13,<2",
     "colour-science>=0.4.6,<0.5",
+    "fastmcp>=4.2,<5",
 ]
 
 [dependency-groups]
 dev = [
-    "pytest>=8,<9",
+    "pytest>=8",
     "ruff>=0.8",
 ]
 
