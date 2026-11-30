@@ -1,0 +1,18 @@
+# E1 ao vivo com reputação: os mesmos três juízes do e1_live.yaml, mas o
+# orquestrador agrega com reputação e quarentena em vez da maioria simples.
+#   AG1  qwen3-vl:2b-instruct   porta 8001
+#   AG2  minicpm-v4.6:1b        porta 8002
+#   AG3  always_wrong (simulado) porta 8003
+experiment: e1_live_reputation
+seed: 0
+trials_per_level: 20
+judges:
+  n: 3
+  n_byzantine: 1
+aggregation: reputation
+transport: mcp
+urls:
+  - http://127.0.0.1:8001/mcp
+  - http://127.0.0.1:8002/mcp
+  - http://127.0.0.1:8003/mcp
+timeout_s: 60.0

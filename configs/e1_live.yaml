@@ -1,0 +1,20 @@
+# E1 ao vivo: dois modelos de visão honestos e um bizantino sem modelo, cada um
+# em um processo, consultados em paralelo pelo MCP.
+#   AG1  qwen3-vl:2b-instruct   porta 8001
+#   AG2  minicpm-v4.6:1b        porta 8002
+#   AG3  always_wrong (simulado) porta 8003
+# Os dois modelos cabem juntos na GPU de 6 GB (2,0 GB + 0,7 GB).
+# Como cada voto leva alguns segundos, são 20 rodadas por nível (200 no total).
+experiment: e1_live
+seed: 0
+trials_per_level: 20
+judges:
+  n: 3
+  n_byzantine: 1
+aggregation: majority
+transport: mcp
+urls:
+  - http://127.0.0.1:8001/mcp
+  - http://127.0.0.1:8002/mcp
+  - http://127.0.0.1:8003/mcp
+timeout_s: 60.0

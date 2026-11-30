@@ -62,6 +62,8 @@ def test_experiment_name_is_safe_for_folder_names(name):
         "configs/e1_reputation.yaml",
         "configs/e1_distributed.yaml",
         "configs/e1_full_distributed.yaml",
+        "configs/e1_live.yaml",
+        "configs/e1_live_reputation.yaml",
     ],
 )
 def test_shipped_configs_are_valid(file):

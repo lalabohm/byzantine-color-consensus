@@ -18,10 +18,12 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 
 from byzantine_color_consensus.agents.judge import JudgeRequest
 from byzantine_color_consensus.core.schemas import Vote
+from byzantine_color_consensus.servers.judge_server import NO_VOTE
 
 TOOL_NAME = "judge_sample"
 
@@ -45,6 +47,12 @@ class RemoteJudge:
         except MCPError as error:
             # No answer in time, or the connection broke: treat it as a crash.
             raise TimeoutError(f"{self.agent_id} did not answer: {error}") from error
+        except ToolError as error:
+            # The judge said it has no vote (an omission): same outcome as a crash,
+            # but detected at once. Any other tool error is a bug and goes up.
+            if str(error).startswith(NO_VOTE):
+                raise TimeoutError(f"{self.agent_id} gave no vote: {error}") from error
+            raise
 
         vote = Vote.model_validate(result.structured_content)
         # A judge may claim to be someone else; the orchestrator decides who it is.
