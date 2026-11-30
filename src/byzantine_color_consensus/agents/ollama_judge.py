@@ -64,6 +64,8 @@ class OllamaJudge:
         seed: int | None = None,
         think: bool | None = False,
         counterbalance: bool = True,
+        describe_tokens: int = 120,
+        decide_tokens: int = 16,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.agent_id = agent_id
@@ -71,26 +73,34 @@ class OllamaJudge:
         self.temperature = temperature
         self.think = think
         self.counterbalance = counterbalance
+        self.describe_tokens = describe_tokens
+        self.decide_tokens = decide_tokens
         self._rng = random.Random(seed)
         self._client = client or httpx.AsyncClient(base_url=base_url, timeout=timeout)
 
-    def _payload(self, messages: list[dict]) -> dict:
+    def _payload(self, messages: list[dict], max_tokens: int) -> dict:
         payload = {
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": self.temperature, "seed": self._rng.randrange(2**31)},
+            "options": {
+                "temperature": self.temperature,
+                "seed": self._rng.randrange(2**31),
+                "num_predict": max_tokens,
+            },
         }
         if self.think is not None:
             payload["think"] = self.think
         return payload
 
-    async def _chat(self, messages: list[dict]) -> str:
-        response = await self._client.post("/api/chat", json=self._payload(messages))
+    async def _chat(self, messages: list[dict], max_tokens: int) -> str:
+        response = await self._client.post("/api/chat", json=self._payload(messages, max_tokens))
         if response.status_code == 400 and self.think is not None and "think" in response.text:
             # Models without a reasoning mode reject the `think` field: drop it and retry.
             self.think = None
-            response = await self._client.post("/api/chat", json=self._payload(messages))
+            response = await self._client.post(
+                "/api/chat", json=self._payload(messages, max_tokens)
+            )
         response.raise_for_status()
         return response.json()["message"]["content"]
 
@@ -102,13 +112,14 @@ class OllamaJudge:
             "images": [base64.b64encode(image_png).decode("ascii")],
         }
         try:
-            description = await self._chat([first])
+            description = await self._chat([first], self.describe_tokens)
             decision = await self._chat(
                 [
                     first,
                     {"role": "assistant", "content": description},
                     {"role": "user", "content": DECIDE_PROMPT},
-                ]
+                ],
+                self.decide_tokens,
             )
             return parse_letter(decision)
         except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as error:

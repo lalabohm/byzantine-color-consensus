@@ -72,6 +72,12 @@ def test_each_vote_is_a_two_turn_conversation():
     assert decide["messages"][2]["content"] == DECIDE_PROMPT
 
 
+def test_answers_are_kept_short():
+    seen = []
+    vote(OllamaJudge("AG1", "m", describe_tokens=100, decide_tokens=8, client=scripted("A", seen)))
+    assert [body["options"]["num_predict"] for body in seen] == [100, 8]
+
+
 def test_image_is_a_png():
     seen = []
     vote(OllamaJudge("AG1", "m", client=scripted("A", seen)))
