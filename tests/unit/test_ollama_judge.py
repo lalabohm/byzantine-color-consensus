@@ -1,118 +1,167 @@
 import asyncio
 import base64
+import io
 import json
 
 import httpx
 import pytest
+from PIL import Image
 
 from byzantine_color_consensus.agents.judge import JudgeRequest
-from byzantine_color_consensus.agents.ollama_judge import PROMPT, OllamaJudge, parse_choice
+from byzantine_color_consensus.agents.ollama_judge import (
+    DECIDE_PROMPT,
+    DESCRIBE_PROMPT,
+    OllamaJudge,
+    parse_letter,
+)
 from byzantine_color_consensus.tasks.colors.levels import default_levels
+from byzantine_color_consensus.tasks.colors.render import square_boxes
 
 PAIR = default_levels()[0]  # vermelho x verde
 
 
-def fake_ollama(reply: str | None = None, status: int = 200, seen: list | None = None):
-    """An httpx client whose 'server' is a Python function instead of Ollama."""
+def reply(content: str, status: int = 200) -> httpx.Response:
+    return httpx.Response(status, json={"message": {"role": "assistant", "content": content}})
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if seen is not None:
-            seen.append(json.loads(request.content))
-        if reply is None:
-            raise httpx.ReadTimeout("no answer", request=request)
-        return httpx.Response(status, json={"message": {"role": "assistant", "content": reply}})
 
+def client_for(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url="http://ollama", transport=httpx.MockTransport(handler))
 
 
-def ask(judge, sample=None):
+def scripted(answer: str | None, seen: list | None = None, status: int = 200):
+    """A fake Ollama that describes anything and then gives `answer` (None: never answers)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if seen is not None:
+            seen.append(body)
+        if answer is None:
+            raise httpx.ReadTimeout("no answer", request=request)
+        if len(body["messages"]) == 1:
+            return reply("A is red, B is green, ? is red.", status)
+        return reply(answer, status)
+
+    return client_for(handler)
+
+
+def sighted(request: httpx.Request) -> httpx.Response:
+    """A fake Ollama that really looks at the picture and always answers correctly."""
+    body = json.loads(request.content)
+    if len(body["messages"]) == 1:
+        return reply("I see three squares.")
+    png = base64.b64decode(body["messages"][0]["images"][0])
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    a, b, sample = (
+        image.getpixel(((x0 + x1) // 2, (y0 + y1) // 2)) for x0, y0, x1, y1 in square_boxes()
+    )
+    return reply("A" if sample == a else "B")
+
+
+def vote(judge, sample=None):
     return asyncio.run(judge.judge(JudgeRequest(PAIR, sample or PAIR.a)))
 
 
-def test_vote_comes_from_the_model_reply():
-    judge = OllamaJudge("AG1", "qwen3-vl:2b-instruct", client=fake_ollama('{"choice": "B"}'))
-    vote = ask(judge)
-    assert (vote.agent_id, vote.choice) == ("AG1", "B")
-
-
-def test_request_carries_the_image_and_the_answer_schema():
+def test_each_vote_is_a_two_turn_conversation():
     seen = []
-    judge = OllamaJudge(
-        "AG1", "gemma3:4b", seed=1, client=fake_ollama('{"choice": "A"}', seen=seen)
-    )
-    ask(judge)
-    body = seen[0]
-    assert body["model"] == "gemma3:4b"
-    assert body["stream"] is False
-    assert body["format"]["properties"]["choice"]["enum"] == ["A", "B"]
-    image = base64.b64decode(body["messages"][0]["images"][0])
+    vote(OllamaJudge("AG1", "qwen3-vl:2b-instruct", client=scripted("A", seen)))
+    describe, decide = seen
+    assert describe["messages"][0]["content"] == DESCRIBE_PROMPT
+    assert describe["messages"][0]["images"]
+    assert [m["role"] for m in decide["messages"]] == ["user", "assistant", "user"]
+    assert decide["messages"][1]["content"] == "A is red, B is green, ? is red."
+    assert decide["messages"][2]["content"] == DECIDE_PROMPT
+
+
+def test_image_is_a_png():
+    seen = []
+    vote(OllamaJudge("AG1", "m", client=scripted("A", seen)))
+    image = base64.b64decode(seen[0]["messages"][0]["images"][0])
     assert image[:8] == b"\x89PNG\r\n\x1a\n"
 
 
-def test_prompt_never_reveals_the_colors():
+def test_prompts_never_reveal_the_colors():
     seen = []
-    judge = OllamaJudge("AG1", "gemma3:4b", client=fake_ollama('{"choice": "A"}', seen=seen))
-    ask(judge)
-    text = seen[0]["messages"][0]["content"]
-    assert text == PROMPT
-    assert "#" not in text
-    assert PAIR.a not in json.dumps(seen[0]) and PAIR.b not in json.dumps(seen[0])
+    vote(OllamaJudge("AG1", "m", client=scripted("A", seen)))
+    for prompt in (DESCRIBE_PROMPT, DECIDE_PROMPT):
+        assert "#" not in prompt
+    texts = json.dumps([m["content"] for body in seen for m in body["messages"]])
+    assert PAIR.a not in texts and PAIR.b not in texts
 
 
-def test_thinking_is_switched_off_by_default():
-    seen = []
-    judge = OllamaJudge("AG2", "minicpm-v4.6:1b", client=fake_ollama('{"choice": "A"}', seen=seen))
-    ask(judge)
-    assert seen[0]["think"] is False
+@pytest.mark.parametrize("sample", ["a", "b"])
+def test_a_judge_that_sees_is_always_right_despite_the_swaps(sample):
+    shown = getattr(PAIR, sample)
+    judge = OllamaJudge("AG1", "m", seed=3, client=client_for(sighted))
+    expected = "A" if sample == "a" else "B"
+    assert all(vote(judge, shown).choice == expected for _ in range(20))
 
 
-def test_same_seed_sends_the_same_sampling_seeds():
-    def seeds(seed):
+def test_counterbalancing_turns_a_letter_bias_into_a_coin_flip():
+    # A model that always says "A" would always vote A; with the swaps it votes A half the time.
+    judge = OllamaJudge("AG1", "m", seed=1, client=scripted("A"))
+    choices = [vote(judge).choice for _ in range(400)]
+    assert choices.count("A") / 400 == pytest.approx(0.5, abs=0.08)
+
+
+def test_biased_judges_no_longer_fail_together():
+    # Two judges with the same "always A" model, different seeds: they agree about half the time.
+    first = OllamaJudge("AG1", "m", seed=1, client=scripted("A"))
+    second = OllamaJudge("AG2", "m", seed=2, client=scripted("A"))
+    agree = sum(vote(first).choice == vote(second).choice for _ in range(400))
+    assert agree / 400 == pytest.approx(0.5, abs=0.08)
+
+
+def test_without_counterbalancing_the_bias_goes_straight_through():
+    judge = OllamaJudge("AG1", "m", seed=1, counterbalance=False, client=scripted("A"))
+    assert all(vote(judge).choice == "A" for _ in range(20))
+
+
+def test_same_seed_gives_the_same_requests():
+    def run(seed):
         seen = []
-        judge = OllamaJudge("AG1", "m", seed=seed, client=fake_ollama('{"choice": "A"}', seen=seen))
-        for _ in range(3):
-            ask(judge)
-        return [body["options"]["seed"] for body in seen]
+        judge = OllamaJudge("AG1", "m", seed=seed, client=scripted("A", seen))
+        votes = [vote(judge).choice for _ in range(5)]
+        return votes, [body["options"]["seed"] for body in seen]
 
-    assert seeds(5) == seeds(5)
-    assert seeds(5) != seeds(6)
+    assert run(5) == run(5)
+    assert run(5) != run(6)
 
 
 @pytest.mark.parametrize(
-    ("reply", "expected"),
+    ("text", "expected"),
     [
-        ('{"choice": "A"}', "A"),
-        ('The squares look alike.\n</think>\n{"choice": "B"}', "B"),
-        ('{"note": "thinking"} then {"choice": "A"}', "A"),
+        ("A", "A"),
+        ("B.", "B"),
+        ("The ? square is green like B.\nANSWER: B", "B"),
+        ('```json {"choice": "A"} ```', "A"),
+        ("A is red and B is green, so the answer is B", "B"),
     ],
 )
-def test_answer_is_found_even_with_text_around_it(reply, expected):
-    assert parse_choice(reply) == expected
+def test_answer_is_found_after_the_reasoning(text, expected):
+    assert parse_letter(text) == expected
 
 
-@pytest.mark.parametrize("reply", ["red", '{"choice": "C"}', "{not json}"])
-def test_unusable_reply_counts_as_no_vote(reply):
-    judge = OllamaJudge("AG1", "m", client=fake_ollama(reply))
+@pytest.mark.parametrize("answer", ["red", "both look the same", ""])
+def test_unusable_reply_counts_as_no_vote(answer):
     with pytest.raises(TimeoutError):
-        ask(judge)
+        vote(OllamaJudge("AG1", "m", client=scripted(answer)))
 
 
 def test_server_error_counts_as_no_vote():
     # Ollama answers 500 when the model does not fit in GPU memory.
-    judge = OllamaJudge("AG1", "m", client=fake_ollama('{"error": "unexpected EOF"}', status=500))
     with pytest.raises(TimeoutError):
-        ask(judge)
+        vote(OllamaJudge("AG1", "m", client=scripted("A", status=500)))
 
 
 def test_silent_server_counts_as_no_vote():
-    judge = OllamaJudge("AG1", "m", client=fake_ollama(None))
     with pytest.raises(TimeoutError):
-        ask(judge)
+        vote(OllamaJudge("AG1", "m", client=scripted(None)))
 
 
-def test_warm_up_never_fails():
-    judge = OllamaJudge("AG1", "m", client=fake_ollama(None))
-    assert asyncio.run(judge.warm_up()) >= 0
+def test_thinking_is_switched_off_by_default():
+    seen = []
+    vote(OllamaJudge("AG2", "minicpm-v4.6:1b", client=scripted("A", seen)))
+    assert all(body["think"] is False for body in seen)
 
 
 def test_models_without_reasoning_mode_are_retried_without_think():
@@ -123,10 +172,13 @@ def test_models_without_reasoning_mode_are_retried_without_think():
         seen.append(body)
         if "think" in body:
             return httpx.Response(400, json={"error": '"gemma3:4b" does not support thinking'})
-        return httpx.Response(200, json={"message": {"content": '{"choice": "A"}'}})
+        return reply("A" if len(body["messages"]) > 1 else "Three squares.")
 
-    client = httpx.AsyncClient(base_url="http://ollama", transport=httpx.MockTransport(handler))
-    judge = OllamaJudge("AG3", "gemma3:4b", client=client)
-    assert ask(judge).choice == "A"
-    assert ask(judge).choice == "A"
-    assert ["think" in body for body in seen] == [True, False, False]
+    judge = OllamaJudge("AG3", "gemma3:4b", seed=0, client=client_for(handler))
+    vote(judge)
+    vote(judge)
+    assert ["think" in body for body in seen] == [True, False, False, False, False]
+
+
+def test_warm_up_never_fails():
+    assert asyncio.run(OllamaJudge("AG1", "m", client=scripted(None)).warm_up()) >= 0

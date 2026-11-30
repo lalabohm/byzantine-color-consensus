@@ -3,6 +3,15 @@
 It follows the same `Judge` contract as `FakeJudge`, so the servers, the
 orchestrator and the experiments work with it unchanged.
 
+Each vote is a two-turn conversation: the model first describes the three
+squares, then says which one matches. Small models perceive the colors well but
+answer a bare multiple-choice question with a strong bias toward the first
+option; describing first removes most of that bias.
+
+The judge also swaps A and B at random in every picture (counterbalancing). A
+model that still leans toward one letter then makes errors that are random and
+independent from the other judges, instead of all judges failing together.
+
 Try it against a running Ollama:
     uv run python -m byzantine_color_consensus.agents.ollama_judge qwen3-vl:2b-instruct
 """
@@ -20,36 +29,24 @@ import time
 
 import httpx
 
-from byzantine_color_consensus.agents.judge import JudgeRequest
+from byzantine_color_consensus.agents.judge import JudgeRequest, other
 from byzantine_color_consensus.core.schemas import Vote
 from byzantine_color_consensus.tasks.colors.render import render_round
 
 OLLAMA_URL = "http://127.0.0.1:11434"
 
-# The prompt never contains the hex codes: with them, the model could compare
+# The prompts never contain the hex codes: with them, the model could compare
 # text instead of looking at the picture, and the experiment would measure nothing.
-PROMPT = (
-    "The image shows three color squares labelled A, B and ?. "
-    "Is the square labelled ? the same color as square A or as square B? "
-    'Look only at the colors. Reply with JSON: {"choice": "A"} or {"choice": "B"}.'
-)
-
-ANSWER_SCHEMA = {
-    "type": "object",
-    "properties": {"choice": {"type": "string", "enum": ["A", "B"]}},
-    "required": ["choice"],
-}
+DESCRIBE_PROMPT = "Describe the color of each of the three squares, labelled A, B and ?."
+DECIDE_PROMPT = "So, is square ? the same color as square A or as square B? Answer with one letter."
 
 
-def parse_choice(text: str) -> str:
-    """Find the A/B answer in the model's reply, ignoring any reasoning around it."""
-    for match in reversed(re.findall(r"\{[^{}]*\}", text)):
-        try:
-            choice = json.loads(match).get("choice")
-        except (json.JSONDecodeError, AttributeError):
-            continue
-        if choice in ("A", "B"):
-            return choice
+def parse_letter(text: str) -> str:
+    """Find the final A/B answer in a reply, ignoring any reasoning before it."""
+    for pattern in (r"ANSWER:\s*([AB])\b", r'"choice"\s*:\s*"([AB])"', r"\b([AB])\b"):
+        found = re.findall(pattern, text)
+        if found:
+            return found[-1]
     raise ValueError(f"no A/B answer in the model's reply: {text[:120]!r}")
 
 
@@ -66,66 +63,73 @@ class OllamaJudge:
         temperature: float = 0.7,
         seed: int | None = None,
         think: bool | None = False,
+        counterbalance: bool = True,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self.agent_id = agent_id
         self.model = model
         self.temperature = temperature
         self.think = think
+        self.counterbalance = counterbalance
         self._rng = random.Random(seed)
         self._client = client or httpx.AsyncClient(base_url=base_url, timeout=timeout)
 
-    def _payload(self, image_png: bytes) -> dict:
+    def _payload(self, messages: list[dict]) -> dict:
         payload = {
             "model": self.model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": PROMPT,
-                    "images": [base64.b64encode(image_png).decode("ascii")],
-                }
-            ],
+            "messages": messages,
             "stream": False,
-            "format": ANSWER_SCHEMA,
-            "options": {
-                "temperature": self.temperature,
-                "seed": self._rng.randrange(2**31),
-            },
+            "options": {"temperature": self.temperature, "seed": self._rng.randrange(2**31)},
         }
         if self.think is not None:
             payload["think"] = self.think
         return payload
 
-    async def _post(self, image_png: bytes) -> httpx.Response:
-        response = await self._client.post("/api/chat", json=self._payload(image_png))
+    async def _chat(self, messages: list[dict]) -> str:
+        response = await self._client.post("/api/chat", json=self._payload(messages))
         if response.status_code == 400 and self.think is not None and "think" in response.text:
             # Models without a reasoning mode reject the `think` field: drop it and retry.
             self.think = None
-            response = await self._client.post("/api/chat", json=self._payload(image_png))
-        return response
+            response = await self._client.post("/api/chat", json=self._payload(messages))
+        response.raise_for_status()
+        return response.json()["message"]["content"]
 
     async def _ask(self, image_png: bytes) -> str:
+        """Describe, then decide. Return the letter as labelled in the picture."""
+        first = {
+            "role": "user",
+            "content": DESCRIBE_PROMPT,
+            "images": [base64.b64encode(image_png).decode("ascii")],
+        }
         try:
-            response = await self._post(image_png)
-            response.raise_for_status()
-            content = response.json()["message"]["content"]
-            return parse_choice(content)
-        except (httpx.HTTPError, KeyError, ValueError) as error:
+            description = await self._chat([first])
+            decision = await self._chat(
+                [
+                    first,
+                    {"role": "assistant", "content": description},
+                    {"role": "user", "content": DECIDE_PROMPT},
+                ]
+            )
+            return parse_letter(decision)
+        except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as error:
             # No answer, a server error (out of GPU memory) or an unusable reply:
             # for the orchestrator all of these mean the vote did not arrive.
             raise TimeoutError(f"{self.agent_id} ({self.model}) gave no vote: {error}") from error
 
     async def judge(self, request: JudgeRequest) -> Vote:
-        image = render_round(request.pair.a, request.pair.b, request.sample_hex)
-        return Vote(agent_id=self.agent_id, choice=await self._ask(image))
+        pair = request.pair
+        swapped = self.counterbalance and self._rng.random() < 0.5
+        left, middle = (pair.b, pair.a) if swapped else (pair.a, pair.b)
+        letter = await self._ask(render_round(left, middle, request.sample_hex))
+        choice = other(letter) if swapped else letter
+        return Vote(agent_id=self.agent_id, choice=choice)
 
     async def warm_up(self) -> float:
         """Load the model into the GPU before measuring; return how long it took."""
         start = time.perf_counter()
-        image = render_round("#d62828", "#2a9d3f", "#d62828")
         # The point is to load the model, not to get a valid answer.
         with contextlib.suppress(TimeoutError):
-            await self._ask(image)
+            await self._ask(render_round("#d62828", "#2a9d3f", "#d62828"))
         return time.perf_counter() - start
 
     async def aclose(self) -> None:
@@ -150,9 +154,9 @@ async def _smoke_test(model: str, trials: int) -> None:
                 hits += vote.choice == truth
             except TimeoutError as error:
                 print(f"  sem voto: {error}")
-        per_call = (time.perf_counter() - start) / trials
+        per_vote = (time.perf_counter() - start) / trials
         label = f"nível {index + 1:>2}  ΔE00 {pair.delta_e:5.2f}"
-        print(f"{label}  acerto {hits}/{trials}  {per_call:.2f} s por chamada")
+        print(f"{label}  acerto {hits}/{trials}  {per_vote:.2f} s por voto")
     await judge.aclose()
 
 
