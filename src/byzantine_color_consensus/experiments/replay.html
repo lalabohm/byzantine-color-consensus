@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>byzantine-color-consensus · reprodução</title>
+<style>
+  :root { --ink:#17181c; --soft:#4a4d55; --muted:#8a8d94; --line:#d9d7cf; --paper:#fbfbf8; --bg:#f4f3ef;
+          --ok:#2a9d3f; --ok-bg:#e3f2e5; --bad:#c62323; --bad-bg:#fbe3e0; --nq:#7a6a1e; --nq-bg:#f4eccb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 48px; }
+  h1 { font: 600 28px/1.2 "Space Grotesk", Inter, system-ui, sans-serif; margin: 0 0 4px; }
+  .sub { color: var(--soft); margin: 0 0 24px; }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+  .stat p { margin: 0; } .stat .k { font-size: 13px; color: var(--soft); } .stat .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .head { display: flex; justify-content: space-between; color: var(--soft); font-size: 14px; }
+  .stage { background: #808080; border-radius: 10px; padding: 18px; display: flex; justify-content: space-around; margin: 12px 0 8px; }
+  .sq { width: 120px; height: 120px; border-radius: 6px; } .lab { color: #fff; text-align: center; font-size: 18px; margin-top: 6px; }
+  .agent { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .agent .name { flex: 1; } .agent .role { font-size: 12px; color: var(--muted); }
+  .pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+  .ok { background: var(--ok-bg); color: var(--ok); } .bad { background: var(--bad-bg); color: var(--bad); }
+  .nq { background: var(--nq-bg); color: var(--nq); } .nv { background: #ecebe6; color: var(--muted); }
+  .decision { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+  .lv { display: grid; grid-template-columns: 70px 1fr 44px; gap: 10px; align-items: center; font-size: 13px; color: var(--soft); margin: 6px 0; }
+  .track { height: 14px; background: #ecebe6; border-radius: 4px; overflow: hidden; display: flex; }
+  .track span { height: 100%; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--soft); margin: 4px 0 10px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
+  button, select { font: inherit; font-size: 14px; padding: 7px 14px; border: 1px solid #b9b6ad; background: #fff; border-radius: 8px; color: var(--ink); cursor: pointer; }
+  button:hover { background: #f0efea; }
+  input[type=range] { flex: 1; }
+  .speed { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--soft); margin-top: 12px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>byzantine-color-consensus</h1>
+  <p class="sub" id="sub"></p>
+
+  <div class="stats">
+    <div class="stat"><p class="k">Rodada</p><p class="v" id="s-round">0</p></div>
+    <div class="stat"><p class="k">Acerto</p><p class="v" id="s-ok">–</p></div>
+    <div class="stat"><p class="k">Sem quórum</p><p class="v" id="s-nq">–</p></div>
+    <div class="stat"><p class="k">Erro com acordo</p><p class="v" id="s-bad">–</p></div>
+    <div class="stat"><p class="k">Tempo por rodada</p><p class="v" id="s-ms">–</p></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="head"><span id="level">Nível –</span><span id="de">ΔE00 –</span></div>
+      <div class="stage">
+        <div><div class="sq" id="sq-a"></div><div class="lab">A</div></div>
+        <div><div class="sq" id="sq-b"></div><div class="lab">B</div></div>
+        <div><div class="sq" id="sq-s"></div><div class="lab">?</div></div>
+      </div>
+      <div id="agents"></div>
+      <div class="decision"><span>Decisão: <b id="decision">–</b> <span id="truth" style="color:var(--muted)"></span></span><span class="pill nv" id="result">aguardando</span></div>
+    </div>
+
+    <div class="card">
+      <div class="head"><span>Resultado por nível</span></div>
+      <div class="legend"><span><i style="background:var(--ok)"></i>acertou</span><span><i style="background:#b9b6ad"></i>sem quórum</span><span><i style="background:var(--bad)"></i>erro com acordo</span></div>
+      <div id="bars"></div>
+      <div class="controls">
+        <button id="play">Reproduzir</button>
+        <button id="step">Próxima</button>
+        <button id="level-end">Fim do nível</button>
+        <button id="reset">Recomeçar</button>
+        <select id="run" aria-label="Execução"></select>
+      </div>
+      <div class="speed">Velocidade <input type="range" id="speed" min="1" max="30" step="1" value="5"> <span id="speed-out">5 rodadas/s</span></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const DATA = /*__REPLAY_DATA__*/null;
+const $ = (id) => document.getElementById(id);
+const OUTCOME = { ok: ["acertou", "ok"], nq: ["sem quórum", "nq"], bad: ["erro com acordo", "bad"] };
+let run, index, totals, perLevel, timer = null;
+
+function outcome(r) { return r.status === "no_quorum" ? "nq" : r.decision === r.truth ? "ok" : "bad"; }
+function pct(n) { return index ? Math.round(100 * n / index) + "%" : "–"; }
+
+function setRun(i) {
+  run = DATA.runs[i];
+  const rule = run.aggregation === "reputation" ? "reputação com quarentena" : "maioria simples";
+  $("sub").textContent = `${run.experiment} · ${rule} · ${run.rounds.length} rodadas · ${run.name}`;
+  $("s-ms").textContent = run.ms_per_round == null ? "–" : (run.ms_per_round >= 1000
+    ? (run.ms_per_round / 1000).toFixed(2).replace(".", ",") + " s"
+    : run.ms_per_round < 1 ? "< 1 ms" : Math.round(run.ms_per_round) + " ms");
+  reset();
+}
+
+function reset() {
+  stop();
+  index = 0;
+  totals = { ok: 0, nq: 0, bad: 0 };
+  perLevel = DATA.levels.map(() => ({ ok: 0, nq: 0, bad: 0, n: 0 }));
+  $("agents").innerHTML = DATA.labels.map((label, k) =>
+    `<div class="agent"><div class="name">${run.agents[k]} · ${label}<div class="role">${run.honest.includes(run.agents[k]) ? "honesto" : "bizantino"}</div></div><span class="pill nv" id="vote-${k}">–</span></div>`
+  ).join("");
+  ["level", "de", "decision", "truth"].forEach((id) => $(id).textContent = "");
+  $("level").textContent = "Nível –"; $("de").textContent = "ΔE00 –"; $("decision").textContent = "–";
+  ["sq-a", "sq-b", "sq-s"].forEach((id) => $(id).style.background = "#9a9a9a");
+  pill("result", "aguardando", "nv");
+  draw();
+}
+
+function pill(id, text, cls) { const e = $(id); e.textContent = text; e.className = "pill " + cls; }
+
+function draw() {
+  $("s-round").textContent = `${index} / ${run.rounds.length}`;
+  $("s-ok").textContent = pct(totals.ok); $("s-nq").textContent = pct(totals.nq); $("s-bad").textContent = pct(totals.bad);
+  $("bars").innerHTML = perLevel.map((x, k) => {
+    const w = (v) => x.n ? (100 * v / x.n) : 0;
+    return `<div class="lv"><span>ΔE ${DATA.levels[k].delta_e.toFixed(2).replace(".", ",")}</span>` +
+      `<div class="track"><span style="width:${w(x.ok)}%;background:var(--ok)"></span><span style="width:${w(x.nq)}%;background:#b9b6ad"></span><span style="width:${w(x.bad)}%;background:var(--bad)"></span></div>` +
+      `<span>${x.n ? (x.ok / x.n).toFixed(2).replace(".", ",") : "–"}</span></div>`;
+  }).join("");
+}
+
+function show(r) {
+  const level = DATA.levels[r.level - 1];
+  $("level").textContent = `Nível ${r.level}`;
+  $("de").textContent = `ΔE00 ${level.delta_e.toFixed(2).replace(".", ",")}`;
+  $("sq-a").style.background = level.a; $("sq-b").style.background = level.b;
+  $("sq-s").style.background = r.truth === "A" ? level.a : level.b;
+  r.votes.forEach((v, k) => {
+    const out = r.quarantined.includes(run.agents[k]);
+    if (v === null) return pill(`vote-${k}`, "sem voto", "nv");
+    pill(`vote-${k}`, out ? `${v} · quarentena` : v, v === r.truth ? "ok" : "bad");
+  });
+  $("decision").textContent = r.decision || "–";
+  $("truth").textContent = `(certa: ${r.truth})`;
+  const [text, cls] = OUTCOME[outcome(r)];
+  pill("result", text, cls);
+}
+
+function step() {
+  if (index >= run.rounds.length) return stop();
+  const r = run.rounds[index++];
+  const o = outcome(r);
+  totals[o]++; perLevel[r.level - 1][o]++; perLevel[r.level - 1].n++;
+  show(r); draw();
+}
+
+function toLevelEnd() {
+  stop();
+  if (index >= run.rounds.length) return;
+  const level = run.rounds[index].level;
+  while (index < run.rounds.length && run.rounds[index].level === level) step();
+}
+
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "Reproduzir"; }
+function play() {
+  stop();
+  if (index >= run.rounds.length) reset();
+  timer = setInterval(step, 1000 / +$("speed").value);
+  $("play").textContent = "Pausar";
+}
+
+$("play").onclick = () => timer ? stop() : play();
+$("step").onclick = () => { stop(); step(); };
+$("level-end").onclick = toLevelEnd;
+$("reset").onclick = reset;
+$("speed").oninput = () => { $("speed-out").textContent = `${$("speed").value} rodadas/s`; if (timer) play(); };
+$("run").innerHTML = DATA.runs.map((r, i) =>
+  `<option value="${i}">${r.aggregation === "reputation" ? "Reputação" : "Maioria"} · ${r.experiment}</option>`).join("");
+$("run").onchange = (e) => setRun(+e.target.value);
+$("run").style.display = DATA.runs.length > 1 ? "" : "none";
+setRun(0);
+</script>
+</body>
+</html>

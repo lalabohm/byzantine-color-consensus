@@ -1,4 +1,4 @@
-"""Command line: `bcc run <config.yaml>` and `bcc report <run folder>`."""
+"""Command line: `bcc run`, `bcc report` and `bcc replay`."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 
 from byzantine_color_consensus.core.config import load_config
+from byzantine_color_consensus.experiments.replay import write_panel
 from byzantine_color_consensus.experiments.runner import run_from_config, save_run
 
 
@@ -38,6 +39,12 @@ def command_report(args: argparse.Namespace) -> None:
     print_summary(json.loads(summary_path.read_text(encoding="utf-8")))
 
 
+def command_replay(args: argparse.Namespace) -> Path:
+    target = write_panel(args.run_dirs, out=args.out, labels=args.labels)
+    print(f"Painel salvo em {target} (abra no navegador)")
+    return target
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="bcc", description="byzantine-color-consensus")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -50,6 +57,12 @@ def main(argv: list[str] | None = None) -> None:
     report = commands.add_parser("report", help="print the summary of a saved run")
     report.add_argument("run_dir")
     report.set_defaults(handler=command_report)
+
+    replay = commands.add_parser("replay", help="build an HTML panel that replays saved runs")
+    replay.add_argument("run_dirs", nargs="+", help="one or more run folders")
+    replay.add_argument("--out", help="output file (default: replay.html in the first folder)")
+    replay.add_argument("--labels", nargs="+", help="one name per judge, in order")
+    replay.set_defaults(handler=command_replay)
 
     args = parser.parse_args(argv)
     args.handler(args)
