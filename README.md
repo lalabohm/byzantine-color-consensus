@@ -9,6 +9,7 @@ Projeto final da disciplina **Computação Paralela e Distribuída**, do 8º sem
 ## Sumário
 
 - [Sobre o projeto](#sobre-o-projeto)
+- [Demonstração](#demonstração)
 - [Por que cores?](#por-que-cores)
 - [Arquitetura](#arquitetura)
 - [Agentes e papéis](#agentes-e-papéis)
@@ -46,6 +47,18 @@ Com voto exato, a maioria decide "vermelho". Mas "rosa" está errado ou é "quas
 
 ---
 
+## Demonstração
+
+O painel em `viz/index.html` mostra a votação rodada a rodada, das cores fáceis às difíceis.
+
+| Agregação por maioria | Agregação por reputação |
+|---|---|
+| [![Painel com agregação por maioria](docs/media/painel-maioria.png)](docs/media/painel-maioria.mp4) | [![Painel com agregação por reputação](docs/media/painel-reputacao.png)](docs/media/painel-reputacao.mp4) |
+
+Clique na imagem para ver o vídeo.
+
+---
+
 ## Por que cores?
 
 - **Tem gabarito objetivo.** Toda cor tem um valor real, e o erro pode ser medido em ΔE00 (CIEDE2000), a métrica padrão de diferença de cor percebida.
@@ -57,75 +70,13 @@ Com voto exato, a maioria decide "vermelho". Mas "rosa" está errado ou é "quas
 
 ## Arquitetura
 
-```mermaid
-flowchart LR
-    subgraph entrada ["Entrada"]
-        cli["CLI (bcc run config.yaml)"]
-    end
-
-    subgraph clienteMcp ["Orquestrador (cliente MCP)"]
-        orquestrador["Orquestrador (chamadas paralelas com asyncio e timeout)"]
-    end
-
-    subgraph servidoresMcp ["Servidores MCP"]
-        descritor["Descritor"]
-        criticos["Críticos AG1–AG3"]
-        revisor["Revisor"]
-        juizes["Juízes AG1–AG3 (um pode ser bizantino)"]
-        consenso["Consenso (consensus.aggregate)"]
-    end
-
-    subgraph dados ["Dados"]
-        amostras["Amostras e vocabulário de cores"]
-        resultados["results/trials.jsonl"]
-    end
-
-    subgraph grupoModelos ["Modelos"]
-        modelos["Modelos de visão (Ollama local ou API)"]
-    end
-
-    cli -->|"inicia"| orquestrador
-    orquestrador -->|"describe"| descritor
-    orquestrador -->|"critique"| criticos
-    orquestrador -->|"revise"| revisor
-    orquestrador -->|"judge"| juizes
-    orquestrador -->|"aggregate"| consenso
-    descritor -->|"lê"| amostras
-    juizes -->|"lê"| amostras
-    consenso -->|"grava decisão"| resultados
-    descritor -.->|"inferência"| modelos
-    criticos -.->|"inferência"| modelos
-    revisor -.->|"inferência"| modelos
-    juizes -.->|"inferência"| modelos
-```
+![Arquitetura do byzantine-color-consensus](docs/diagramas/arquitetura.png)
 
 Cada agente é um **servidor MCP independente** (Model Context Protocol), com modelo, prompt e estado próprios. O orquestrador é o **cliente MCP**: chama os agentes em paralelo, recolhe as saídas e as envia ao servidor de consenso.
 
 ### Fluxo de uma rodada
 
-```mermaid
-sequenceDiagram
-    participant orch as Orquestrador
-    participant ag1 as AG1
-    participant ag2 as AG2
-    participant ag3 as AG3
-    participant cons as Consenso
-
-    loop para cada nível de ΔE00
-        par chamadas em paralelo
-            orch->>ag1: judge(amostra)
-            ag1-->>orch: voto
-        and
-            orch->>ag2: judge(amostra)
-            ag2-->>orch: voto
-        and
-            orch->>ag3: judge(amostra)
-            ag3-->>orch: voto
-        end
-        orch->>cons: aggregate(votos)
-        cons-->>orch: decisão ou no_quorum
-    end
-```
+![Fluxo de uma rodada](docs/diagramas/fluxo-rodada.png)
 
 Os três juízes são chamados ao mesmo tempo. Um juiz que estoura o timeout não vota (falha por queda), e o consenso decide com os votos que chegaram. Se houver empate ou nenhuma opção tiver maioria absoluta, o resultado é `no_quorum`. Cada decisão é gravada em `results/<run_id>/trials.jsonl`. O fluxo detalhado, com o sorteio da cor, o timeout e os dois resultados do consenso, está em [docs/architecture.md](docs/architecture.md).
 
